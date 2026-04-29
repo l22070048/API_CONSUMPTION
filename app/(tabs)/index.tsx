@@ -1,98 +1,303 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+/**
+ * CHARACTERS TAB — The main screen of the app.
+ *
+ * This screen demonstrates the core API consumption pattern:
+ * 1. Import the API function (getCharacters)
+ * 2. Call it when the component loads (useEffect + useState)
+ * 3. Render the results in a scrollable list (FlatList)
+ * 4. Handle loading, error, and empty states
+ * 5. Add search & filter functionality with query parameters
+ * 6. Support pagination (load more characters as you scroll)
+ */
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  View,
+  FlatList,
+  Pressable,
+  StyleSheet,
+  RefreshControl,
+  useWindowDimensions,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+import { CharacterCard } from '@/components/CharacterCard';
+import { SearchBar } from '@/components/SearchBar';
+import { LoadingSpinner } from '@/components/LoadingSpinner';
+import { Colors } from '@/constants/theme';
+import { useColorScheme } from '@/hooks/use-color-scheme';
+import { getCharacters, type Character, type CharacterFilters } from '@/services/api';
 
-export default function HomeScreen() {
+// The status filter options
+const STATUS_FILTERS = ['All', 'Alive', 'Dead', 'Unknown'] as const;
+
+export default function CharactersScreen() {
+  const router = useRouter();
+  const colorScheme = useColorScheme() ?? 'dark';
+  const colors = Colors[colorScheme];
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+
+  // ─── STATE ───────────────────────────────────────────────
+  const [characters, setCharacters] = useState<Character[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [searchText, setSearchText] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('All');
+
+  // Debounce search to avoid firing an API call on every keystroke
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(searchText), 400);
+    return () => clearTimeout(timer);
+  }, [searchText]);
+
+  // Calculate number of columns based on screen width
+  const numColumns = width > 900 ? 4 : width > 600 ? 3 : 2;
+  const cardGap = 12;
+  const horizontalPadding = 16;
+  const cardWidth = (width - horizontalPadding * 2 - cardGap * (numColumns - 1)) / numColumns;
+
+  // ─── FETCH CHARACTERS ────────────────────────────────────
+  const fetchCharacters = useCallback(
+    async (pageNum: number, append: boolean = false) => {
+      if (!append) setLoading(true);
+      setError(null);
+
+      try {
+        const filters: CharacterFilters = {};
+        if (debouncedSearch) filters.name = debouncedSearch;
+        if (statusFilter !== 'All') filters.status = statusFilter.toLowerCase() as CharacterFilters['status'];
+
+        const data = await getCharacters(pageNum, filters);
+
+        if (append) {
+          setCharacters((prev) => [...prev, ...data.results]);
+        } else {
+          setCharacters(data.results);
+        }
+        setTotalPages(data.info.pages);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to fetch characters');
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+        setRefreshing(false);
+      }
+    },
+    [debouncedSearch, statusFilter]
+  );
+
+  // Fetch when filters change (reset to page 1)
+  useEffect(() => {
+    setPage(1);
+    fetchCharacters(1);
+  }, [fetchCharacters]);
+
+  // ─── PAGINATION ──────────────────────────────────────────
+  const handleLoadMore = () => {
+    if (loadingMore || page >= totalPages) return;
+    setLoadingMore(true);
+    const nextPage = page + 1;
+    setPage(nextPage);
+    fetchCharacters(nextPage, true);
+  };
+
+  // ─── PULL TO REFRESH ─────────────────────────────────────
+  const handleRefresh = () => {
+    setRefreshing(true);
+    setPage(1);
+    fetchCharacters(1);
+  };
+
+  // ─── RENDER ──────────────────────────────────────────────
+
+  const renderHeader = () => (
+    <View style={styles.header}>
+      {/* Title */}
+      <View style={styles.titleRow}>
+        <ThemedText style={styles.title}>Characters</ThemedText>
+        <ThemedText style={[styles.count, { color: Colors.portal.green }]}>
+          {characters.length > 0 ? `${characters.length} shown` : ''}
+        </ThemedText>
+      </View>
+
+      {/* Search Bar */}
+      <SearchBar
+        value={searchText}
+        onChangeText={setSearchText}
+        placeholder="Search characters..."
+      />
+
+      {/* Status Filter Chips */}
+      <View style={styles.filterRow}>
+        {STATUS_FILTERS.map((status) => {
+          const isActive = statusFilter === status;
+          return (
+            <Pressable
+              key={status}
+              onPress={() => setStatusFilter(status)}
+              style={[
+                styles.chip,
+                {
+                  backgroundColor: isActive ? Colors.portal.green : colors.card,
+                  borderColor: isActive ? Colors.portal.green : colors.cardBorder,
+                },
+              ]}
+            >
+              <ThemedText
+                style={[
+                  styles.chipText,
+                  { color: isActive ? '#0f0f1a' : colors.text },
+                ]}
+              >
+                {status}
+              </ThemedText>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+
+  if (loading && characters.length === 0) {
+    return (
+      <View style={[styles.fullScreen, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+        {renderHeader()}
+        <LoadingSpinner message="Fetching characters from the multiverse..." />
+      </View>
+    );
+  }
+
+  if (error && characters.length === 0) {
+    return (
+      <View style={[styles.fullScreen, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+        {renderHeader()}
+        <View style={styles.centered}>
+          <ThemedText style={styles.errorEmoji}>🛸</ThemedText>
+          <ThemedText style={styles.errorText}>No characters found</ThemedText>
+          <ThemedText style={[styles.errorSub, { color: colors.subtle }]}>
+            Try adjusting your search or filters
+          </ThemedText>
+        </View>
+      </View>
+    );
+  }
+
   return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
+    <View style={[styles.fullScreen, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+      <FlatList
+        data={characters}
+        keyExtractor={(item) => String(item.id)}
+        numColumns={numColumns}
+        key={numColumns} // Force re-render when columns change
+        contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 20 }]}
+        columnWrapperStyle={numColumns > 1 ? { gap: cardGap } : undefined}
+        ListHeaderComponent={renderHeader}
+        renderItem={({ item }) => (
+          <View style={{ width: cardWidth }}>
+            <CharacterCard
+              character={item}
+              onPress={() => router.push(`/character/${item.id}`)}
             />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
-
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+          </View>
+        )}
+        onEndReached={handleLoadMore}
+        onEndReachedThreshold={0.5}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={Colors.portal.green}
+          />
+        }
+        ListFooterComponent={
+          loadingMore ? (
+            <View style={styles.footer}>
+              <LoadingSpinner message="Loading more..." />
+            </View>
+          ) : null
+        }
+        ListEmptyComponent={
+          <View style={styles.centered}>
+            <ThemedText style={styles.errorEmoji}>🔍</ThemedText>
+            <ThemedText style={[styles.errorSub, { color: colors.subtle }]}>
+              No characters match your search
+            </ThemedText>
+          </View>
+        }
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
+  fullScreen: {
+    flex: 1,
+  },
+  header: {
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+    gap: 12,
+  },
+  titleRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+    paddingTop: 12,
+  },
+  title: {
+    fontSize: 32,
+    fontWeight: '800',
+  },
+  count: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  filterRow: {
+    flexDirection: 'row',
     gap: 8,
   },
-  stepContainer: {
+  chip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    borderWidth: 1,
+  },
+  chipText: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  list: {
+    paddingHorizontal: 16,
+  },
+  centered: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 40,
     gap: 8,
+  },
+  errorEmoji: {
+    fontSize: 48,
     marginBottom: 8,
   },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  errorText: {
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  errorSub: {
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  footer: {
+    paddingVertical: 20,
   },
 });
