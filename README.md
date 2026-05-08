@@ -1,50 +1,57 @@
-# Welcome to your Expo app 👋
+## Para empezar
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
-
-## Get started
-
-1. Install dependencies
+1. Instalar las dependencias
 
    ```bash
    npm install
    ```
 
-2. Start the app
+2. Iniciar la app
 
    ```bash
    npx expo start
    ```
 
-In the output, you'll find options to open the app in a
+## Implementación de la API de Rick y Morty
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+Este proyecto consume la API pública de Rick y Morty desde [`services/api.ts`](services/api.ts). La base de la integración es `fetch()` junto con `async/await` para hacer las peticiones HTTP y convertir la respuesta JSON en objetos tipados de TypeScript.
 
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+### Estructura de la capa de datos
 
-## Get a fresh project
+- `Character`, `Location` y `Episode` definen la forma de cada recurso que devuelve la API.
+- `ApiResponse<T>` modela las respuestas paginadas de la API, que incluyen `info` y `results`.
+- `CharacterFilters` concentra los filtros permitidos para la búsqueda de personajes: nombre, estado, especie y género.
 
-When you're ready, run:
+### Endpoints utilizados
 
-```bash
-npm run reset-project
-```
+- `getCharacters(page, filters)` consulta `/character/` con paginación y filtros por query string.
+- `getCharacterById(id)` consulta `/character/:id` para la pantalla de detalle.
+- `getLocations(page)` consulta `/location/` con paginación.
+- `getEpisodes(page)` consulta `/episode/` con paginación.
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+### Comportamiento de la integración
 
-## Learn more
+- Cuando la API responde con `404` en la búsqueda de personajes, la app lo interpreta como “sin resultados” y devuelve una lista vacía en lugar de romper la pantalla.
+- En el resto de errores HTTP se lanza una excepción para que la interfaz muestre un estado de error.
+- La pantalla de personajes combina búsqueda por nombre, filtro por estado y paginación infinita.
+- La pantalla de ubicaciones también usa paginación y carga incremental.
+- La pantalla de episodios descarga todas las páginas disponibles y luego agrupa los resultados por temporada.
 
-To learn more about developing your project with Expo, look at the following resources:
+### Hook de consumo
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+[`hooks/useApi.ts`](hooks/useApi.ts) centraliza el estado de carga, error y datos para pantallas que consumen un recurso individual. Su interfaz devuelve:
 
-## Join the community
+- `data`: resultado de la petición o `null` mientras no llegue la respuesta.
+- `loading`: indicador de carga inicial.
+- `error`: mensaje legible en caso de fallo.
+- `refetch()`: función para repetir la consulta manualmente.
 
-Join our community of developers creating universal apps.
+En el detalle de personaje, este hook se usa para pedir un personaje por ID desde la ruta dinámica `[id]`.
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+### Flujo en pantallas
+
+- [`app/(tabs)/index.tsx`](app/%28tabs%29/index.tsx) obtiene personajes, aplica filtros y resuelve paginación con `FlatList`.
+- [`app/(tabs)/episodes.tsx`](app/%28tabs%29/episodes.tsx) recorre todas las páginas de episodios y construye secciones por temporada.
+- [`app/(tabs)/explore.tsx`](app/%28tabs%29/explore.tsx) muestra ubicaciones con el mismo patrón de carga incremental.
+- [`app/character/[id].tsx`](app/character/%5Bid%5D.tsx) usa `useApi()` para cargar el detalle completo de un personaje y renderizar su perfil.
+
